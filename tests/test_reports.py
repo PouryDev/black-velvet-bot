@@ -157,7 +157,7 @@ async def test_report_in_other_group_is_ignored(env):
 
 @pytest.mark.asyncio
 async def test_private_report_shows_usage_without_entering_form(env):
-    await env.c.store.execute("INSERT INTO forms VALUES(101,'nonce','profile',0,'{}',0)")
+    await env.c.store.execute("INSERT INTO forms(user_id,nonce,purpose,step,data,updated_at) VALUES(101,'nonce','profile',0,'{}',0)")
     await process(env, chat_id=101, chat_type="private", target_id=None)
     assert not await admin_reports(env)
     assert not await env.c.store.all("SELECT * FROM daily_reports")

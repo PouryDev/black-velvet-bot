@@ -7,22 +7,32 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
 from app.positions import POSITION_ORDER
 
-FIELDS = ("name", "age", "gender", "orientation", "position", "interest", "limits", "status", "photo")
+FORM_VERSION = 2
+FIELDS = (
+    "name", "age", "gender", "orientation", "position", "vanilla_position",
+    "bdsm_position", "activity_level", "interest", "limits", "status", "photo",
+)
 CHOICES = {
     "gender": ("male", "female", "trans"),
     "orientation": ("straight", "gay", "bisexual", "lesbian"),
     "position": POSITION_ORDER,
-    "status": ("single", "couple", "handle"),
+    "vanilla_position": ("top", "vers", "bottom"),
+    "bdsm_position": ("slave", "mistress", "master", "dom", "sub", "switch", "none"),
+    "activity_level": ("sticker_play", "role", "dirty_talk"),
+    "status": ("single", "handle"),
 }
 PROMPTS = (
     "نامت را بنویس (حداکثر ۴۸ کاراکتر).",
     "سنت را به عدد وارد کن. استفاده از این بخش فقط برای افراد ۱۸ سال به بالاست.",
     "جنسیتت را انتخاب کن.",
     "گرایشت را انتخاب کن.",
-    "پوزیشنت را انتخاب کن.",
-    "فانتزی‌ها را فقط در یک خط بنویس (حداکثر ۱۶۰ کاراکتر).",
+    "تایپت (Type) را انتخاب کن.",
+    "پوزیشن وانیلایت (Vanilla Position) را انتخاب کن.",
+    "پوزیشن BDSM خودت را انتخاب کن؛ اگر نداری «ندارم» را بزن.",
+    "نوع فعالیتت (Activity Level) را انتخاب کن: Sticker Play، Role یا Dirty Talk.",
+    "علاقه‌مندی‌هایت (Interest) را فقط در یک خط بنویس (حداکثر ۱۶۰ کاراکتر).",
     "لیمیت‌ها را فقط در یک خط بنویس (حداکثر ۱۶۰ کاراکتر).",
-    "وضعیتت را انتخاب کن: single، couple یا وارد کردن آیدی پارتنر.",
+    "اگر سینگلی Single را بزن؛ در غیر این صورت آیدی پارتنرت را با @ وارد کن.",
     "یک عکس به‌صورت Photo بفرست (فایل، آلبوم یا ویدئو قابل قبول نیست).",
     "پیش‌نمایش پروفایل؛ تأیید یا اصلاح را انتخاب کن.",
 )
@@ -79,33 +89,49 @@ def validate_value(field: str, value: str) -> str | int:
             raise ValueError("سن باید بین ۱۸ و ۱۰۰ سال باشد؛ ثبت‌نام زیر ۱۸ سال مجاز نیست.")
         return age
     if field in CHOICES:
-        value = clean_line(value, 40).lower()
+        value = clean_line(value, 40)
         if field == "status" and re.fullmatch(r"@[a-zA-Z][a-zA-Z0-9_]{4,31}", value):
             return value
+        value = value.lower()
         if value not in CHOICES[field] or value == "handle":
-            raise ValueError("یکی از گزینه‌ها را انتخاب کن یا آیدی معتبر با @ وارد کن.")
+            if field == "status":
+                raise ValueError("Single را انتخاب کن یا آیدی معتبر پارتنرت را با @ وارد کن.")
+            raise ValueError("یکی از گزینه‌های این مرحله را انتخاب کن.")
         return value
     return clean_line(value, 48 if field == "name" else 160)
 
 
+def next_step(data: dict) -> int:
+    return next((step for step, field in enumerate(FIELDS) if field not in data), len(FIELDS))
+
+
+def choice_label(value: str) -> str:
+    return value.replace("_", " ").title()
+
+
 def card(data: dict) -> str:
+    # Older saved applications have no answers for the newly added fields.
+    # Keep them reviewable without inventing preferences on the user's behalf.
     text = (
-        "✦ MEMBER ✦\n\n"
-        "╭──── ༺✦༻ ────╮\n"
-        f"২ NAME:{data['name']}\n"
-        f"২ AGE:{data['age']}\n"
-        f"২ GENDER:{data['gender'].title()}\n"
-        f"২ ORIENTATION:{data['orientation'].title()}\n"
-        f"২ POSITION:{data['position'].replace('_', ' ').title()}\n"
-        f"২ INTREST:{data['interest']}\n"
-        f"২ LIMITS:{data['limits']}\n"
-        f"২ STATUS:{data['status']}\n"
-        "╰──── ༺✦༻ ────╯\n\n"
+        "✧･ﾟ: ✧･ﾟ: 𝗠𝗲𝗺𝗯𝗲𝗿 :･ﾟ✧:･ﾟ✧\n\n"
+        "┌──── ⋆⋅☆⋅⋆ ────┐\n\n"
+        f"✦ 𝗡𝗮𝗺𝗲 : {data['name']}\n"
+        f"✦ 𝗔𝗴𝗲 : {data['age']}\n"
+        f"✦ 𝗚𝗲𝗻𝗱𝗲𝗿: {choice_label(data['gender'])}\n"
+        f"✦ 𝗢𝗿𝗶𝗲𝗻𝘁𝗮𝘁𝗶𝗼𝗻: {choice_label(data['orientation'])}\n"
+        f"✧ 𝗧𝘆𝗽𝗲 : {choice_label(data['position'])}\n"
+        f"✧ 𝗩𝗮𝗻𝗶𝗹𝗹𝗮 𝗣𝗼𝘀𝗶𝘁𝗶𝗼𝗻 : {choice_label(data.get('vanilla_position', '—'))}\n"
+        f"✧ 𝗕𝗗𝗦𝗠 𝗣𝗼𝘀𝗶𝘁𝗶𝗼𝗻 : {choice_label(data.get('bdsm_position', '—'))}\n"
+        f"✧ 𝗔𝗰𝘁𝗶𝘃𝗶𝘁𝘆 𝗟𝗲𝘃𝗲𝗹 : {choice_label(data.get('activity_level', '—'))}\n"
+        f"✦ 𝗜𝗻𝘁𝗲𝗿𝗲𝘀𝘁 : {data['interest']}\n"
+        f"✦ 𝗟𝗶𝗺𝗶𝘁𝘀 : {data['limits']}\n"
+        f"✦ 𝗦𝘁𝗮𝘁𝘂𝘀 : {'Single' if data['status'] == 'single' else data['status']}\n\n"
+        "└──── ⋆⋅☆⋅⋆ ────┘\n\n"
         f"USERNAME: @{data['username']}\n\n"
-        "SUP BY: 𝖫𝗎𝗌𝗍 𝖢𝗅𝗎𝖻 ."
+        " 𝐒𝐮𝐩 𝐁𝐲 : 𝐋𝐮𝐬𝐭 𝐂𝐢𝐭𝐲 ♡"
     )
     if units(text) > 1024:
-        raise ValueError("متن پروفایل طولانی است؛ با اصلاح فرم، متن فانتزی‌ها یا لیمیت‌ها را کوتاه کن.")
+        raise ValueError("متن پروفایل طولانی است؛ با اصلاح فرم، متن علاقه‌مندی‌ها یا لیمیت‌ها را کوتاه کن.")
     return text
 
 
@@ -120,7 +146,7 @@ def form_keyboard(nonce: str, step: int) -> InlineKeyboardMarkup | None:
         return None
     choices = CHOICES[field]
     buttons = [InlineKeyboardButton(
-        "آیدی پارتنر" if choice == "handle" else choice.replace("_", " ").title(),
+        "آیدی پارتنر" if choice == "handle" else "ندارم" if choice == "none" else choice_label(choice),
         callback_data=f"form:{nonce}:{step}:{choice}",
     ) for choice in choices]
     return InlineKeyboardMarkup([buttons[i:i + 2] for i in range(0, len(buttons), 2)])

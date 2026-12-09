@@ -15,6 +15,7 @@ from app.db import Database
 
 def profile(username="member_one", gender="male", position="top"):
     return dict(name="Member", age=24, gender=gender, orientation="bisexual", position=position,
+                vanilla_position="vers", bdsm_position="switch", activity_level="dirty_talk",
                 interest="A one-line answer", limits="Another one-line answer", status="single",
                 photo="telegram-photo-file-id", username=username, first_name="Member")
 
@@ -36,15 +37,20 @@ async def env(tmp_path):
     await db.close()
 
 
-async def fill_form(c, bot, who=None):
+async def fill_form(c, bot, who=None, activity_level="dirty_talk"):
     who = who or user()
     await c.begin_form(who, bot)
     data = profile(who.username)
+    data["activity_level"] = activity_level
     for index, field in enumerate(onboarding.FIELDS):
         c.event = f"field:{index}"
         form = await c.store.one("SELECT * FROM forms WHERE user_id=?", (who.id,))
-        await c.advance_form(who, form, str(data[field]) if field != "photo" else None,
-                             data[field] if field == "photo" else None)
+        if field in onboarding.CHOICES:
+            await c.private_callback(SimpleNamespace(
+                from_user=who, data=f"form:{form['nonce']}:{form['step']}:{data[field]}"), bot)
+        else:
+            await c.advance_form(who, form, str(data[field]) if field != "photo" else None,
+                                 data[field] if field == "photo" else None)
     return await c.store.one("SELECT * FROM forms WHERE user_id=?", (who.id,))
 
 
@@ -60,7 +66,11 @@ async def payloads(c):
 
 @pytest.mark.parametrize("field,value", [("age", "17"), ("age", "101"), ("age", "adult"),
                                           ("interest", "two\nlines"), ("limits", "two\rwords"),
-                                          ("limits", "a\u2028b"), ("name", "x" * 49)])
+                                          ("limits", "a\u2028b"), ("name", "x" * 49),
+                                          ("vanilla_position", "switch"), ("bdsm_position", "invalid"),
+                                          ("activity_level", "invalid"), ("status", "couple"),
+                                          ("status", "handle"), ("status", "@bad"),
+                                          ("status", "@partner name"), ("status", "partner_one")])
 def test_invalid_fields(field, value):
     with pytest.raises(ValueError):
         onboarding.validate_value(field, value)
@@ -68,15 +78,50 @@ def test_invalid_fields(field, value):
 
 def test_card_and_choices_are_bounded():
     data = profile()
-    data.update(name="x" * 48, interest="x" * 160, limits="x" * 160, status="@" + "x" * 32)
-    assert onboarding.units(onboarding.card(data) + "\n\n✅ قبول شد") < 1024
+    data.update(name="x" * 48, age=100, gender="female", position="vers_bottom", vanilla_position="bottom",
+                bdsm_position="mistress", activity_level="sticker_play", interest="x" * 160, limits="x" * 160,
+                status="@" + "x" * 32, username="x" * 32)
+    assert onboarding.units(onboarding.card(data) + "\n\n✅ قبول شد توسط " + "😀" * 64) <= 1024
     assert onboarding.validate_value("age", "۲۴") == 24
     assert onboarding.validate_value("status", "@partner_one") == "@partner_one"
-    for step in range(10):
+    for step in range(len(onboarding.FIELDS) + 1):
         keyboard = onboarding.form_keyboard("0123456789", step)
         if keyboard:
             assert all(len(b.callback_data.encode()) <= 64 for row in keyboard.inline_keyboard for b in row)
     assert [b.text for b in onboarding.decision_keyboard(1).inline_keyboard[0]] == ["قبول", "رد"]
+
+
+def test_new_member_card_layout():
+    assert onboarding.card(profile()) == (
+        "✧･ﾟ: ✧･ﾟ: 𝗠𝗲𝗺𝗯𝗲𝗿 :･ﾟ✧:･ﾟ✧\n\n"
+        "┌──── ⋆⋅☆⋅⋆ ────┐\n\n"
+        "✦ 𝗡𝗮𝗺𝗲 : Member\n"
+        "✦ 𝗔𝗴𝗲 : 24\n"
+        "✦ 𝗚𝗲𝗻𝗱𝗲𝗿: Male\n"
+        "✦ 𝗢𝗿𝗶𝗲𝗻𝘁𝗮𝘁𝗶𝗼𝗻: Bisexual\n"
+        "✧ 𝗧𝘆𝗽𝗲 : Top\n"
+        "✧ 𝗩𝗮𝗻𝗶𝗹𝗹𝗮 𝗣𝗼𝘀𝗶𝘁𝗶𝗼𝗻 : Vers\n"
+        "✧ 𝗕𝗗𝗦𝗠 𝗣𝗼𝘀𝗶𝘁𝗶𝗼𝗻 : Switch\n"
+        "✧ 𝗔𝗰𝘁𝗶𝘃𝗶𝘁𝘆 𝗟𝗲𝘃𝗲𝗹 : Dirty Talk\n"
+        "✦ 𝗜𝗻𝘁𝗲𝗿𝗲𝘀𝘁 : A one-line answer\n"
+        "✦ 𝗟𝗶𝗺𝗶𝘁𝘀 : Another one-line answer\n"
+        "✦ 𝗦𝘁𝗮𝘁𝘂𝘀 : Single\n\n"
+        "└──── ⋆⋅☆⋅⋆ ────┘\n\n"
+        "USERNAME: @member_one\n\n"
+        " 𝐒𝐮𝐩 𝐁𝐲 : 𝐋𝐮𝐬𝐭 𝐂𝐢𝐭𝐲 ♡"
+    )
+
+
+@pytest.mark.parametrize("field,labels", [
+    ("orientation", ["Straight", "Gay", "Bisexual", "Lesbian"]),
+    ("vanilla_position", ["Top", "Vers", "Bottom"]),
+    ("bdsm_position", ["Slave", "Mistress", "Master", "Dom", "Sub", "Switch", "ندارم"]),
+    ("activity_level", ["Sticker Play", "Role", "Dirty Talk"]),
+    ("status", ["Single", "آیدی پارتنر"]),
+])
+def test_choice_buttons(field, labels):
+    keyboard = onboarding.form_keyboard("0123456789", onboarding.FIELDS.index(field))
+    assert [button.text for row in keyboard.inline_keyboard for button in row] == labels
 
 
 @pytest.mark.asyncio
@@ -90,9 +135,13 @@ async def test_no_username_cannot_enter_or_submit_funnel(env):
 
 
 @pytest.mark.asyncio
-async def test_admission_card_and_exactly_one_accept_invite(env):
+@pytest.mark.parametrize("activity_level", ["sticker_play", "role", "dirty_talk"])
+async def test_admission_card_and_exactly_one_accept_invite(env, activity_level):
     c, bot = env
-    form = await fill_form(c, bot)
+    form = await fill_form(c, bot, activity_level=activity_level)
+    assert form["step"] == len(onboarding.FIELDS)
+    preview = next(p for p in await payloads(c) if "photo" in p)
+    assert preview["show_caption_above_media"] is True
     await c.submit_form(user(), form, bot)
     requests = await c.store.all("SELECT * FROM applications")
     assert len(requests) == 1
@@ -100,15 +149,44 @@ async def test_admission_card_and_exactly_one_accept_invite(env):
     assert "USERNAME: @member_one" in card_payload["caption"]
     assert card_payload["show_caption_above_media"] is True
     assert card_payload["photo"] == profile()["photo"]
+    assert card_payload["caption"] == preview["caption"]
     bot.get_chat_member.return_value = SimpleNamespace(status="administrator")
     q = query(c)
     await c.decide(q, bot)
     await c.decide(q, bot)
     assert (await c.store.one("SELECT status FROM applications"))["status"] == "accepted"
-    assert await c.store.profile(1)
+    saved = await c.store.profile(1)
+    assert saved["activity_level"] == activity_level
+    assert saved["vanilla_position"] == "vers" and saved["bdsm_position"] == "switch"
     invites = await c.store.all("SELECT * FROM outbox WHERE method='admission_invite'")
     assert len(invites) == 1
     assert json.loads(invites[0]["payload"])["application_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_partner_button_requires_valid_username_at_new_status_step(env):
+    c, bot = env
+    await c.begin_form(user(), bot)
+    status_step = onboarding.FIELDS.index("status")
+    data = profile()
+    del data["status"]
+    del data["photo"]
+    await c.store.execute("UPDATE forms SET step=?,data=? WHERE user_id=1", (status_step, json.dumps(data)))
+    form = await c.store.one("SELECT * FROM forms WHERE user_id=1")
+    c.event = "partner-button"
+    await c.private_callback(SimpleNamespace(
+        from_user=user(), data=f"form:{form['nonce']}:{status_step}:handle"), bot)
+    assert "آیدی پارتنر" in (await payloads(c))[-1]["text"]
+    assert (await c.store.one("SELECT step FROM forms WHERE user_id=1"))["step"] == status_step
+    c.event = "invalid-partner"
+    await c.advance_form(user(), form, "couple")
+    assert (await c.store.one("SELECT step FROM forms WHERE user_id=1"))["step"] == status_step
+    c.event = "valid-partner"
+    await c.advance_form(user(), form, "@Partner_one")
+    form = await c.store.one("SELECT * FROM forms WHERE user_id=1")
+    assert form["step"] == onboarding.FIELDS.index("photo")
+    assert json.loads(form["data"])["status"] == "@Partner_one"
+    assert "✦ 𝗦𝘁𝗮𝘁𝘂𝘀 : @Partner_one" in onboarding.card({**profile(), **json.loads(form["data"])})
 
 
 @pytest.mark.asyncio

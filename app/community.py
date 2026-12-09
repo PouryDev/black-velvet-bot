@@ -158,9 +158,9 @@ class Community:
         await self.store.execute("DELETE FROM private_queue WHERE user_id=?", (user.id,))
         await self.store.execute("DELETE FROM private_searches WHERE user_id=?", (user.id,))
         await self.store.execute(
-            "INSERT INTO forms(user_id,nonce,purpose,step,data,updated_at) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO forms(user_id,nonce,purpose,step,data,updated_at,version) VALUES(?,?,?,?,?,?,?)",
             (user.id, uuid.uuid4().hex[:10], "profile" if is_member else "admission", 0,
-             dumps({"username": user.username, "first_name": user.first_name}), time.time()),
+             dumps({"username": user.username, "first_name": user.first_name}), time.time(), onboarding.FORM_VERSION),
         )
         await self.prompt(await self.store.one("SELECT * FROM forms WHERE user_id=?", (user.id,)))
 
@@ -194,16 +194,18 @@ class Community:
                 if not photo:
                     raise ValueError(onboarding.PROMPTS[step])
                 data[field] = photo
-                onboarding.card(data)
             else:
                 if value is None:
                     raise ValueError("این مرحله فقط متن یا انتخاب گزینه می‌پذیرد.")
                 data[field] = onboarding.validate_value(field, value)
+            next_step = onboarding.next_step(data)
+            if next_step == len(onboarding.FIELDS):
+                onboarding.card(data)
         except ValueError as error:
             await self.say(user.id, str(error))
             return
         await self.store.execute("UPDATE forms SET data=?,step=?,updated_at=? WHERE user_id=?",
-                                 (dumps(data), step + 1, time.time(), user.id))
+                                 (dumps(data), next_step, time.time(), user.id))
         await self.prompt(await self.store.one("SELECT * FROM forms WHERE user_id=?", (user.id,)))
 
     async def save_profile(self, user_id: int, data: dict) -> None:
@@ -503,7 +505,7 @@ class Community:
                     await self.store.execute("DELETE FROM forms WHERE user_id=?", (query.from_user.id,))
                     await self.begin_form(query.from_user, bot)
             elif onboarding.FIELDS[step] in onboarding.CHOICES:
-                if step == 7 and value == "handle":
+                if onboarding.FIELDS[step] == "status" and value == "handle":
                     await self.say(query.from_user.id, "آیدی پارتنر را با @ و فقط در یک خط وارد کن.")
                 else:
                     await self.advance_form(query.from_user, form, value)

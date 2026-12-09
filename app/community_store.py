@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from typing import Any
 
+from app import onboarding
 from app.db import Database
 
 DAY = 86400
@@ -33,7 +35,8 @@ CREATE TABLE IF NOT EXISTS forms (
     purpose TEXT NOT NULL,
     step INTEGER NOT NULL,
     data TEXT NOT NULL,
-    updated_at REAL NOT NULL
+    updated_at REAL NOT NULL,
+    version INTEGER NOT NULL DEFAULT 2
 );
 CREATE TABLE IF NOT EXISTS applications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,6 +135,20 @@ class CommunityStore:
         if "lane" not in columns:
             await self.execute("ALTER TABLE inbox ADD COLUMN lane TEXT NOT NULL DEFAULT 'unknown'")
         await self.execute("CREATE INDEX IF NOT EXISTS inbox_lanes ON inbox(lane,status,update_id)")
+        columns = {row["name"] for row in await self.all("PRAGMA table_info(forms)")}
+        if "version" not in columns:
+            await self.execute("ALTER TABLE forms ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+        for form in await self.all("SELECT user_id,data FROM forms WHERE version<?", (onboarding.FORM_VERSION,)):
+            data = json.loads(form["data"])
+            if "status" in data:
+                try:
+                    data["status"] = onboarding.validate_value("status", data["status"])
+                except ValueError:
+                    del data["status"]
+            # Resume at the first unanswered field and invalidate old positional buttons.
+            await self.execute("UPDATE forms SET nonce=?,step=?,data=?,version=? WHERE user_id=?",
+                               (uuid.uuid4().hex[:10], onboarding.next_step(data), dumps(data),
+                                onboarding.FORM_VERSION, form["user_id"]))
         await self.db.raw.commit()
 
     async def one(self, sql: str, args: tuple = ()):
